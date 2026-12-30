@@ -11,7 +11,7 @@ A sleek, lightweight, and hardware-accelerated synced lyrics and karaoke overlay
 
 ## Features
 
-- **Dual-Line Real-Time Karaoke (60 FPS)**: Ultra-smooth character-by-character lyrics fill and animated slide-up verse transitions.
+- **Dual-Line Real-Time Karaoke (60 FPS)**: Ultra-smooth character-by-character lyrics fill (only when the song has real word-by-word timing; otherwise the verse is shown in solid white) and animated slide-up verse transitions.
 - **Bilingual Portuguese (PT) Translation**:
   - Optional instant toggle from the system tray menu ("Traduzir para Portugues (PT)").
   - Translates foreign lyrics to Portuguese on the secondary line in real time without interfering with the original lyrics.

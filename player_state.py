@@ -255,6 +255,19 @@ class PlayerStateManager:
                 return t
         return ""
 
+    def next_verse_progress(self):
+        """0..1: quanto falta para o próximo verso cantado começar (tempo real do verso). None se não houver."""
+        t = self.get_interpolated_time()
+        start = 0.0
+        for item in self.lyrics:
+            text = item["text"].strip()
+            if not text or text == "♪":
+                continue
+            if item["time"] > t:
+                return max(0.0, min(1.0, (t - start) / max(0.2, item["time"] - start)))
+            start = item["time"]
+        return None
+
     def get_display_state(self):
         """Retorna (line1_text, line2_text, progress, is_card_mode) para renderização a 60 FPS."""
         if not self.has_track or not self.title:
