@@ -124,12 +124,13 @@ class KaraokeLineWidget(QWidget):
 
         self.transition_start_time = 0.0
         self.transition_duration = 0.24  # 240ms cubic ease
+        self.soft_transition_duration = 0.45   # sem karaokê
 
         self.font_main = QFont(FONT_MAIN_FAMILY, 11, QFont.Weight.Bold)
         self.font_main.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
         self.font_symbol = QFont("Microsoft YaHei UI", 13, QFont.Weight.Bold)
         self.font_symbol.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
-        self.font_next = QFont(FONT_NEXT_FAMILY, 9, QFont.Weight.DemiBold)
+        self.font_next = QFont(FONT_NEXT_FAMILY, 9, QFont.Weight.Bold)
         self.font_next.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
 
     def _has_karaoke(self):
@@ -159,11 +160,15 @@ class KaraokeLineWidget(QWidget):
             self.is_translate_mode = is_translate_mode
             self.update()
 
+    def keep_animating(self):
+        if time.perf_counter() - self.transition_start_time < self.soft_transition_duration + 0.05:
+            self.update()
+
     def _next_alpha(self, default):
         """Sem karaokê, o próximo verso vai acendendo conforme chega a hora dele."""
         if self.next_glow is None:
             return default
-        return int(90 + 165 * self.next_glow ** 2)
+        return int(120 + 120 * self.next_glow)
 
     def _draw_text_with_shadow(self, painter, x, y, text, font, text_color, shadow_alpha=160):
         """Desenha texto com sombra suave para legibilidade perfeita sobre fundos claros."""
@@ -186,6 +191,39 @@ class KaraokeLineWidget(QWidget):
             x = fm.horizontalAdvance(disp[:start])
             r, g, b = BG_COLOR if is_bg else (255, 255, 255)
             self._draw_text_with_shadow(painter, x, y, disp[start:end], font, QColor(r, g, b, alpha), shadow_alpha)
+
+    def _draw_smooth_text(self, painter, y, text, font, scale, alpha, shadow_alpha):
+        """Texto como vetor: posição e tamanho fracionários. drawText arredonda para pixel
+        inteiro, e a animação sai em degraus."""
+        if alpha <= 3:
+            return
+        disp, runs, _, _ = parse_runs(text)
+        fm = QFontMetrics(font)
+        painter.save()
+        painter.translate(0.0, y)
+        painter.scale(scale, scale)
+        for start, end, is_bg in runs:
+            path = QPainterPath()
+            path.addText(float(fm.horizontalAdvance(disp[:start])), 0.0, font, disp[start:end])
+            if shadow_alpha > 0:
+                painter.fillPath(path.translated(1.0, 1.0), QColor(0, 0, 0, shadow_alpha))
+            r, g, b = BG_COLOR if is_bg else (255, 255, 255)
+            painter.fillPath(path, QColor(r, g, b, alpha))
+        painter.restore()
+
+    def _paint_soft_transition(self, painter, t):
+        """Troca sem karaokê: a 2a linha sobe e cresce até virar a principal."""
+        ease = t * t * (3.0 - 2.0 * t)
+        font_of = lambda text, normal: self.font_symbol if text.strip() == "♪" else normal
+        small = self.font_next.pointSizeF() / self.font_main.pointSizeF()
+
+        self._draw_smooth_text(painter, 16 - 16 * ease, self.prev_text, font_of(self.prev_text, self.font_main),
+                               1.0, int(255 * (1.0 - ease)), int(150 * (1.0 - ease)))
+        self._draw_smooth_text(painter, 32 - 16 * ease, self.current_text, font_of(self.current_text, self.font_main),
+                               small + (1.0 - small) * ease, int(240 + 15 * ease), int(120 + 60 * ease))
+        if self.next_text:
+            self._draw_smooth_text(painter, 38 - 6 * ease, self.next_text, font_of(self.next_text, self.font_next),
+                                   1.0, int(self._next_alpha(175) * ease), int(140 * ease))
 
     def _fill_width(self, text, font, progress):
         """Posição em pixels do preenchimento: o progresso é uma posição de caractere no texto original."""
@@ -244,7 +282,15 @@ class KaraokeLineWidget(QWidget):
         # TRANSIÇÃO ANIMADA SUBINDO (SLIDE-UP)
         now = time.perf_counter()
         elapsed = now - self.transition_start_time
-        in_transition = (elapsed < self.transition_duration and self.prev_text)
+        # Sem karaokê não há como antecipar o verso, então a troca é mais lenta e suave
+        soft = not self._has_karaoke()
+        duration = self.soft_transition_duration if soft else self.transition_duration
+        in_transition = (elapsed < duration and self.prev_text)
+
+        if in_transition and soft:
+            self._paint_soft_transition(painter, min(1.0, elapsed / duration))
+            painter.end()
+            return
 
         if in_transition:
             t = min(1.0, elapsed / self.transition_duration)
@@ -570,6 +616,7 @@ class TaskbarLyricsWidget(QWidget):
         # Timer de renderização a 60 FPS (16ms)
         self.render_timer = QTimer(self)
         self.render_timer.timeout.connect(self.on_render_tick)
+        self.render_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.render_timer.start(16)
 
         # Timer de verificação de topmost e timeout de inatividade
@@ -782,7 +829,7 @@ class TaskbarLyricsWidget(QWidget):
         w = self.island_width()
         if abs(w - getattr(self, '_island_w', 0)) > 8:
             self._island_w = w
-            self.animate_island(self.island_rect(w), 320)
+            self.animate_island(self.island_rect(w), 320, overshoot=self.karaoke_widget._has_karaoke())
 
     def on_toggle_move(self, checked):
         """Libera o cartão para arrastar; ao desligar, salva a posição e volta a deixar os cliques passarem."""
@@ -1020,3 +1067,4 @@ class TaskbarLyricsWidget(QWidget):
         if not (is_card or is_trans or self.karaoke_widget.sync_mode == "word"):
             next_glow = self.state.next_verse_progress()
         self.karaoke_widget.set_state(l1, l2, prog, is_card, is_trans, next_glow)
+        self.karaoke_widget.keep_animating()
